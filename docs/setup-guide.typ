@@ -262,7 +262,9 @@ files in this folder?"* Click *Yes, I trust the authors*. In restricted mode the
 Simulate button and the extensions are turned off.
 
 A project folder looks like this:
-#grid(columns: (auto, 1fr), column-gutter: 1.5em, row-gutter: 0.55em,
+#table(
+  columns: (auto, 1fr),
+  table.header[File or folder][What it is],
   [`counter.vhd`, `counter_tb.vhd`], [Your VHDL files. Subfolders are fine too.],
   [`vhdl_ls.toml`], [Tells VHDL-LS which files belong to the project, and marks the project's top folder.],
   [`.vscode/`], [The VS Code tasks, the Simulate button and the extension recommendations.],
