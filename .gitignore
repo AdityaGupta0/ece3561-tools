@@ -1,0 +1,4 @@
+.DS_Store
+# created when the example is simulated
+build/
+waves/

@@ -1,0 +1,89 @@
+// VS Code tasks for ECE 3561 VHDL projects (NVC simulator).
+//
+// Open your TESTBENCH file, then press the "Simulate" button in the status bar
+// (bottom left) or Ctrl+Shift+B (Cmd+Shift+B on a Mac).
+//
+// Each task calls vhdl-run, which the ECE 3561 setup script installs.  It
+// compiles every .vhd file in the project and simulates the testbench.  This
+// file is generic: copy the .vscode folder into any project.
+// On Windows the tasks start in your home folder: cmd.exe cannot start in a
+// network (\\server\...) folder, and vhdl-run only needs the file path.
+{
+  "version": "2.0.0",
+  "tasks": [
+    {
+      "label": "VHDL: Simulate",
+      "detail": "Compile the whole project, then simulate the testbench open in the editor",
+      "type": "shell",
+      "command": "vhdl-run",
+      "args": ["${file}"],
+      "windows": {
+        "command": "vhdl-run.cmd",
+        "options": { "cwd": "${env:USERPROFILE}", "shell": { "executable": "cmd.exe", "args": ["/d", "/c"] } }
+      },
+      "options": { "cwd": "${fileDirname}" },
+      "group": { "kind": "build", "isDefault": true },
+      "presentation": { "reveal": "always", "panel": "shared", "clear": true, "showReuseMessage": false, "focus": false },
+      "problemMatcher": [
+        {
+          "owner": "vhdl-run",
+          "source": "nvc",
+          "fileLocation": ["autoDetect", "${workspaceFolder}"],
+          "severity": "error",
+          "pattern": [
+            { "regexp": "^\\*\\* (?:Error|Fatal): (.*)$", "message": 1 },
+            { "regexp": "^\\s+> (.*):(\\d+)$", "file": 1, "line": 2 }
+          ]
+        },
+        {
+          "owner": "vhdl-run",
+          "source": "nvc",
+          "fileLocation": ["autoDetect", "${workspaceFolder}"],
+          "severity": "warning",
+          "pattern": [
+            { "regexp": "^\\*\\* Warning: (.*)$", "message": 1 },
+            { "regexp": "^\\s+> (.*):(\\d+)$", "file": 1, "line": 2 }
+          ]
+        },
+        {
+          "owner": "vhdl-run",
+          "source": "simulation",
+          "fileLocation": ["autoDetect", "${workspaceFolder}"],
+          "severity": "error",
+          "pattern": [
+            { "regexp": "^\\*\\* (?:Error|Failure|Fatal): (\\d+\\w+\\+\\d+: .*)$", "message": 1 },
+            { "regexp": "^\\s+Process .* at (.*):(\\d+)$", "file": 1, "line": 2 }
+          ]
+        }
+      ]
+    },
+    {
+      "label": "VHDL: Simulate and open waves in Surfer app",
+      "detail": "Same as Simulate, then open the waveform in the standalone Surfer app",
+      "type": "shell",
+      "command": "vhdl-run",
+      "args": ["--open", "${file}"],
+      "windows": {
+        "command": "vhdl-run.cmd",
+        "options": { "cwd": "${env:USERPROFILE}", "shell": { "executable": "cmd.exe", "args": ["/d", "/c"] } }
+      },
+      "options": { "cwd": "${fileDirname}" },
+      "group": "build",
+      "presentation": { "reveal": "always", "panel": "shared", "clear": true, "showReuseMessage": false, "focus": false },
+      "problemMatcher": []
+    },
+    {
+      "label": "VHDL: Clean build files",
+      "detail": "Delete the project's build folder (it is recreated on the next run)",
+      "type": "shell",
+      "command": "vhdl-run",
+      "args": ["--clean", "${fileDirname}"],
+      "windows": {
+        "command": "vhdl-run.cmd",
+        "options": { "cwd": "${env:USERPROFILE}", "shell": { "executable": "cmd.exe", "args": ["/d", "/c"] } }
+      },
+      "presentation": { "reveal": "always", "panel": "shared", "clear": true, "showReuseMessage": false },
+      "problemMatcher": []
+    }
+  ]
+}

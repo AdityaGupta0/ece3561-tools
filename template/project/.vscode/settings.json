@@ -1,0 +1,27 @@
+// Workspace settings for ECE 3561 VHDL projects.
+{
+  // Save all files before a task runs, so you never simulate stale code.
+  "task.saveBeforeRun": "always",
+
+  // Hide NVC's compiled library; waveforms are in the "waves" folder.
+  "files.exclude": { "**/build": true },
+
+  // Status-bar buttons (needs the "Task Buttons" extension).
+  "VsCodeTaskButtons.showCounter": false,
+  "VsCodeTaskButtons.tasks": [
+    {
+      "label": "$(play) Simulate",
+      "task": "VHDL: Simulate",
+      "tooltip": "Compile the project and simulate the testbench open in the editor"
+    },
+    {
+      "label": "$(chevron-up) VHDL",
+      "tooltip": "More VHDL tasks",
+      "tasks": [
+        { "label": "$(play) Simulate", "task": "VHDL: Simulate", "description": "Compile and simulate the open testbench" },
+        { "label": "$(pulse) Simulate + open Surfer app", "task": "VHDL: Simulate and open waves in Surfer app", "description": "Also opens the waveform in the standalone Surfer app" },
+        { "label": "$(trash) Clean build files", "task": "VHDL: Clean build files", "description": "Delete the build folder" }
+      ]
+    }
+  ]
+}

@@ -1,0 +1,8 @@
+// VS Code suggests these extensions when this folder is opened.
+{
+  "recommendations": [
+    "hbohlin.vhdl-ls",
+    "surfer-project.surfer",
+    "spencerwmiles.vscode-task-buttons"
+  ]
+}

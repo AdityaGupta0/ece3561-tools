@@ -1,0 +1,9 @@
+# Keep line endings right for each platform, whatever git settings are used.
+*.cmd      text eol=crlf
+*.ps1      text eol=crlf
+*.sh       text eol=lf
+bin/vhdl-run text eol=lf
+*.vhd      text
+*.json     text
+*.toml     text
+*.typ      text

@@ -1,0 +1,328 @@
+#!/usr/bin/env bash
+# =============================================================================
+#  vhdl-run  -  compile every VHDL file in a project and simulate a testbench
+#               with NVC.  Part of the ECE 3561 tooling.
+#
+#  Usage:  vhdl-run [options] <testbench.vhd>
+#          vhdl-run --clean [file-or-folder]
+#
+#  This is the macOS / Linux version.  tooling/bin/vhdl-run.ps1 is the Windows
+#  twin; keep the two in step when changing behaviour.
+#  Written for bash 3.2 (the version macOS ships), so no bash-4 features.
+# =============================================================================
+
+VHDL_RUN_VERSION="1.0.0"
+
+# ---- defaults ---------------------------------------------------------------
+STD="2019"            # VHDL standard handed to nvc --std
+STOP_TIME="2000ns"    # safety net for testbenches with free-running clocks
+TOP=""                # top-level entity; empty = last entity in the testbench
+ROOT=""               # project root; empty = auto-detect
+WAVE=1                # write a waveform file
+OPEN_WAVE=0           # open the waveform in the standalone Surfer app
+STOP_ON_ERROR=0       # stop the simulation at the first assertion error
+RELAXED=0             # nvc --relaxed during analysis
+CLEAN=0
+TARGET=""
+ROOT_MARKERS="vhdl_ls.toml"
+
+usage() {
+    cat <<'EOF'
+vhdl-run - compile all VHDL files in a project and simulate a testbench (NVC)
+
+Usage:
+  vhdl-run [options] <testbench.vhd>
+  vhdl-run --clean [file-or-folder]
+
+Every .vhd/.vhdl file in the project is compiled (in whatever order works),
+then the testbench is elaborated and simulated. The waveform is written to
+waves/<testbench>.fst inside the project folder.
+
+The project folder is the nearest folder, starting at the testbench and
+moving up, that contains a vhdl_ls.toml file. If there is none, the
+testbench's own folder is used.
+
+Options:
+  --stop-time=T     Stop the simulation at time T (default 2000ns; "none" = never)
+  --top=NAME        Top-level entity (default: last entity in the testbench file)
+  --std=YEAR        VHDL standard: 1993, 2000, 2002, 2008 or 2019 (default 2019)
+  --root=DIR        Use DIR as the project folder instead of auto-detecting
+  --no-wave         Do not write a waveform file
+  --open            Open the waveform in the Surfer app when the run finishes
+  --stop-on-error   Stop at the first failed assertion of severity error
+                    (default: keep going, only severity failure stops)
+  --relaxed         Relax some strict VHDL rules during analysis (nvc --relaxed)
+  --clean           Delete the build folder and exit
+  -h, --help        Show this help
+  --version         Show the version
+
+Options can also live in the testbench itself, on a comment line such as:
+  -- vhdl-run: --stop-time=50us --top=my_tb
+Options given on the command line win over the ones in the file.
+EOF
+}
+
+# ---- output helpers ---------------------------------------------------------
+if [ -t 1 ] && [ -z "${NO_COLOR:-}" ]; then
+    C_BOLD=$'\033[1m'; C_RED=$'\033[31m'; C_GRN=$'\033[32m'
+    C_YEL=$'\033[33m'; C_BLU=$'\033[34m'; C_OFF=$'\033[0m'
+else
+    C_BOLD=""; C_RED=""; C_GRN=""; C_YEL=""; C_BLU=""; C_OFF=""
+fi
+step() { printf '%s==>%s %s%s%s\n' "$C_BLU" "$C_OFF" "$C_BOLD" "$*" "$C_OFF"; }
+info() { printf '    %s\n' "$*"; }
+ok()   { printf '%s[ OK ]%s %s\n' "$C_GRN" "$C_OFF" "$*"; }
+warn() { printf '%s[WARN]%s %s\n' "$C_YEL" "$C_OFF" "$*"; }
+fail() { printf '%s[FAIL]%s %s\n' "$C_RED" "$C_OFF" "$*"; }
+die()  { fail "$*"; exit 1; }
+
+abspath() {  # absolute path of an existing file or folder
+    if [ -d "$1" ]; then (cd "$1" && pwd -P)
+    else printf '%s/%s\n' "$(cd "$(dirname "$1")" && pwd -P)" "$(basename "$1")"
+    fi
+}
+
+# ---- option parsing ---------------------------------------------------------
+parse_opt() {  # returns 1 for a non-option word (the target file)
+    case "$1" in
+        --stop-time=*)   STOP_TIME="${1#*=}" ;;
+        --top=*)         TOP="${1#*=}" ;;
+        --std=*)         STD="${1#*=}" ;;
+        --root=*)        ROOT="${1#*=}" ;;
+        --no-wave)       WAVE=0 ;;
+        --wave)          WAVE=1 ;;
+        --open)          OPEN_WAVE=1 ;;
+        --stop-on-error) STOP_ON_ERROR=1 ;;
+        --relaxed)       RELAXED=1 ;;
+        --clean)         CLEAN=1 ;;
+        -h|--help)       usage; exit 0 ;;
+        --version)       echo "vhdl-run $VHDL_RUN_VERSION"; exit 0 ;;
+        -*)              die "Unknown option '$1' (try vhdl-run --help)" ;;
+        *)               return 1 ;;
+    esac
+    return 0
+}
+
+CLI_ARGS=("$@")
+for a in "${CLI_ARGS[@]}"; do
+    if ! parse_opt "$a"; then
+        [ -n "$TARGET" ] && die "Only one testbench file can be given (got '$TARGET' and '$a')"
+        TARGET="$a"
+    fi
+done
+
+# ---- find the project root ---------------------------------------------------
+find_root() {  # $1 = starting folder
+    local d="$1"
+    while :; do
+        for m in $ROOT_MARKERS; do
+            [ -f "$d/$m" ] && { echo "$d"; return; }
+        done
+        [ "$d" = "/" ] && break
+        d="$(dirname "$d")"
+    done
+    echo "$1"
+}
+
+if [ -n "$TARGET" ]; then
+    [ -e "$TARGET" ] || die "File not found: $TARGET"
+    TARGET="$(abspath "$TARGET")"
+    if [ -d "$TARGET" ]; then START_DIR="$TARGET"; else START_DIR="$(dirname "$TARGET")"; fi
+else
+    START_DIR="$(pwd -P)"
+fi
+if [ -n "$ROOT" ]; then
+    [ -d "$ROOT" ] || die "Project folder not found: $ROOT"
+    ROOT="$(abspath "$ROOT")"
+else
+    ROOT="$(find_root "$START_DIR")"
+fi
+BUILD="$ROOT/build"
+WORKLIB="$BUILD/work"
+
+# ---- --clean ------------------------------------------------------------------
+if [ "$CLEAN" = 1 ]; then
+    rm -rf "$BUILD"
+    ok "Removed $BUILD"
+    exit 0
+fi
+
+[ -n "$TARGET" ] || { usage; exit 1; }
+[ -f "$TARGET" ] || die "'$TARGET' is a folder. Open the testbench file and run again."
+case "$TARGET" in
+    *.vhd|*.vhdl|*.VHD|*.VHDL) ;;
+    *) die "'$(basename "$TARGET")' is not a VHDL file. Select the testbench (.vhd) editor tab and run again." ;;
+esac
+
+# Options written inside the testbench ("-- vhdl-run: ...").  They are applied
+# first and the command line is re-applied on top so it wins.
+FILE_OPTS="$(sed -n 's/^[[:space:]]*--[[:space:]]*vhdl-run:[[:space:]]*//p' "$TARGET" | tr -d '\r')"
+if [ -n "$FILE_OPTS" ]; then
+    for a in $FILE_OPTS; do
+        parse_opt "$a" || die "Bad option '$a' in a '-- vhdl-run:' line of $(basename "$TARGET")"
+    done
+    for a in "${CLI_ARGS[@]}"; do parse_opt "$a" || true; done
+fi
+
+command -v nvc >/dev/null 2>&1 || die "nvc was not found on your PATH. Run the ECE 3561 setup script (or see the setup guide)."
+
+# ---- collect source files -----------------------------------------------------
+# Every .vhd/.vhdl under the project root, skipping build/, waves/ and hidden
+# folders.  Packages go first and the testbench last, which is usually the
+# right order already and saves retries.
+SRC_LIST="$BUILD/sources.txt"
+mkdir -p "$BUILD" || die "Cannot create $BUILD"
+
+find "$ROOT" \( -type d \( -name build -o -name waves -o -name '.*' \) -prune \) -o \
+     -type f \( -iname '*.vhd' -o -iname '*.vhdl' \) -print 2>/dev/null | LC_ALL=C sort > "$BUILD/all.txt"
+
+: > "$SRC_LIST"
+: > "$BUILD/pkgs.txt"
+while IFS= read -r f; do
+    if sed 's/--.*//' "$f" | grep -qiE '^[[:space:]]*package[[:space:]]+[[:alnum:]_]+[[:space:]]+is'; then
+        echo "$f" >> "$BUILD/pkgs.txt"
+    fi
+done < "$BUILD/all.txt"
+cat "$BUILD/pkgs.txt" >> "$SRC_LIST"
+while IFS= read -r f; do
+    [ "$f" = "$TARGET" ] && continue
+    grep -qxF "$f" "$BUILD/pkgs.txt" && continue
+    echo "$f" >> "$SRC_LIST"
+done < "$BUILD/all.txt"
+grep -qxF "$TARGET" "$BUILD/pkgs.txt" || echo "$TARGET" >> "$SRC_LIST"
+
+NFILES=$(wc -l < "$SRC_LIST" | tr -d ' ')
+
+# ---- top-level entity ---------------------------------------------------------
+if [ -z "$TOP" ]; then
+    TOP="$(sed 's/--.*//' "$TARGET" | tr -d '\r' \
+        | grep -iE '^[[:space:]]*entity[[:space:]]+[[:alnum:]_]+[[:space:]]+is' \
+        | tail -n 1 | awk '{print $2}')"
+    [ -n "$TOP" ] || die "No 'entity ... is' found in $(basename "$TARGET"). Is this the testbench? (or pass --top=NAME)"
+fi
+
+STD_FLAG="--std=$STD"
+NVC=(nvc "$STD_FLAG" --ieee-warnings=off-at-0 "--work=work:$WORKLIB")
+REL=(); [ "$RELAXED" = 1 ] && REL=(--relaxed)
+
+echo
+step "Project:   $ROOT"
+info "Testbench: ${TARGET#"$ROOT"/}   (top entity: $TOP)"
+info "Standard:  VHDL-$STD    Stop time: $STOP_TIME"
+
+# ---- analysis -------------------------------------------------------------------
+# NVC needs a unit to be compiled before anything that uses it with
+# "entity work.x" or "use work.pkg".  Instead of asking students to list files
+# in order, try everything; whatever fails is retried after the rest has
+# compiled, until a full pass makes no progress.
+step "Compiling $NFILES file(s)"
+rm -rf "$WORKLIB"
+
+LOG="$BUILD/analysis.log"
+analysed_ok=0
+FILES=()
+while IFS= read -r f; do FILES+=("$f"); done < "$SRC_LIST"
+
+if "${NVC[@]}" -a "${REL[@]}" "${FILES[@]}" > "$LOG" 2>&1; then
+    analysed_ok=1
+else
+    rm -rf "$WORKLIB"
+    PENDING=("${FILES[@]}")
+    pass=0
+    ERRDIR="$BUILD/errors"
+    while [ ${#PENDING[@]} -gt 0 ]; do
+        pass=$((pass + 1))
+        NEXT=()
+        rm -rf "$ERRDIR"; mkdir -p "$ERRDIR"
+        : > "$LOG"
+        i=0
+        for f in "${PENDING[@]}"; do
+            i=$((i + 1))
+            if "${NVC[@]}" -a "${REL[@]}" "$f" > "$ERRDIR/$i.log" 2>&1; then
+                cat "$ERRDIR/$i.log" >> "$LOG"   # keep warnings
+                rm -f "$ERRDIR/$i.log"
+            else
+                NEXT+=("$f")
+            fi
+        done
+        if [ ${#NEXT[@]} -eq ${#PENDING[@]} ]; then break; fi
+        PENDING=("${NEXT[@]}")
+    done
+    if [ ${#NEXT[@]} -eq 0 ]; then
+        analysed_ok=1
+    else
+        # Report files with their own errors first, then files that only
+        # failed because something they use did not compile.
+        for l in "$ERRDIR"/*.log; do
+            grep -qE 'not found in library' "$l" || cat "$l" >> "$LOG"
+        done
+        for l in "$ERRDIR"/*.log; do
+            grep -qE 'not found in library' "$l" && cat "$l" >> "$LOG"
+        done
+    fi
+    rm -rf "$ERRDIR"
+fi
+
+# Show warnings (and on failure the errors) without terminal colours so the
+# VS Code problem matcher can read them.
+if [ -s "$LOG" ]; then cat "$LOG"; fi
+if [ "$analysed_ok" != 1 ]; then
+    echo
+    fail "Compilation failed in ${#PENDING[@]} file(s):"
+    for f in "${PENDING[@]}"; do info "${f#"$ROOT"/}"; done
+    info "Fix the first error above first; later errors are often caused by it."
+    info "('design unit X not found' usually means the file defining X has an error.)"
+    exit 1
+fi
+ok "Compiled"
+
+# ---- elaborate + run -------------------------------------------------------------
+RUN_OPTS=()
+if [ "$STOP_TIME" != "none" ] && [ -n "$STOP_TIME" ]; then RUN_OPTS+=("--stop-time=$STOP_TIME"); fi
+if [ "$STOP_ON_ERROR" = 1 ]; then RUN_OPTS+=(--exit-severity=error); else RUN_OPTS+=(--exit-severity=failure); fi
+WAVEFILE=""
+if [ "$WAVE" = 1 ]; then
+    mkdir -p "$ROOT/waves"
+    WAVEFILE="$ROOT/waves/$TOP.fst"
+    rm -f "$WAVEFILE"
+    RUN_OPTS+=(--dump-arrays "--wave=$WAVEFILE" --format=fst)
+fi
+
+step "Simulating $TOP"
+SIMLOG="$BUILD/simulation.log"
+"${NVC[@]}" -e --jit --no-save "$TOP" -r "${RUN_OPTS[@]}" 2>&1 | tee "$SIMLOG"
+rc=${PIPESTATUS[0]}
+
+n_err=$(grep -cE '^\*\* Error:' "$SIMLOG")
+n_fail=$(grep -cE '^\*\* (Failure|Fatal):' "$SIMLOG")
+echo
+if [ "$rc" != 0 ]; then
+    if [ "$n_fail" -gt 0 ] || [ "$n_err" -gt 0 ]; then
+        fail "Simulation stopped: $n_fail failure(s), $n_err error(s) (see messages above)"
+    else
+        fail "Elaboration or simulation failed (exit code $rc, see messages above)"
+    fi
+elif [ "$n_err" -gt 0 ]; then
+    warn "Simulation finished with $n_err assertion error(s) (see messages above)"
+else
+    ok "Simulation finished"
+fi
+if [ "$STOP_TIME" != "none" ] && [ -n "$STOP_TIME" ]; then
+    info "Runs end at $STOP_TIME at the latest. Need longer? Add '-- vhdl-run: --stop-time=10us' to the testbench."
+fi
+if [ -n "$WAVEFILE" ] && [ -f "$WAVEFILE" ]; then
+    info "Waveform:  ${WAVEFILE#"$ROOT"/}"
+    if [ "$OPEN_WAVE" = 1 ]; then
+        if command -v surfer >/dev/null 2>&1; then
+            (surfer "$WAVEFILE" >/dev/null 2>&1 &)
+        elif [ "$(uname)" = Darwin ] && [ -d "/Applications/Surfer.app" ]; then
+            open -a Surfer "$WAVEFILE"
+        else
+            warn "The Surfer app was not found on your PATH; open $WAVEFILE yourself."
+        fi
+    fi
+fi
+
+[ "$rc" != 0 ] && exit "$rc"
+[ "$n_err" -gt 0 ] && exit 2
+exit 0

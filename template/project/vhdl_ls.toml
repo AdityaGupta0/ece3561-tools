@@ -1,0 +1,15 @@
+# Configuration for VHDL-LS, the VHDL language server (live error checking,
+# go-to-definition, hover info, completion).  This file also marks the top
+# folder of a project for vhdl-run, the simulation script.
+#
+# Every .vhd file in this folder and its subfolders is put in one library.
+# "defaultlib" is VHDL-LS's name for the library your code calls "work".
+
+standard = "2019"
+
+[libraries]
+defaultlib.files = [
+  "**/*.vhd",
+  # Using the .vhdl extension too? Remove the "#" at the start of the next line.
+  # "**/*.vhdl",
+]
